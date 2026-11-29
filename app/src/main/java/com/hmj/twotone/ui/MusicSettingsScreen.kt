@@ -14,10 +14,12 @@ import androidx.compose.ui.platform.LocalView
 import com.hmj.twotone.music.Music
 import com.hmj.twotone.music.MusicSettings
 import com.hmj.twotone.music.Repeat
+import com.hmj.twotone.music.ScrollMode
+import com.hmj.twotone.music.WheelSensitivity
 
 private class MusicSetting(val label: String, val trailing: String, val action: () -> Unit)
 
-/** Click sound, vibration, where the music is, repeat, sleep timer. */
+/** Scrolling, wheel, click sound, vibration, where the music is, repeat, sleep timer. */
 @Composable
 fun MusicSettingsScreen(onFolder: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -30,6 +32,17 @@ fun MusicSettingsScreen(onFolder: () -> Unit, onBack: () -> Unit) {
         "${((Music.sleepAt - System.currentTimeMillis()) / 60_000L) + 1} min" else "off"
 
     val rows = listOf(
+        // touchwheel → touch → both → touchwheel
+        MusicSetting("scroll with", MusicSettings.scrollMode.label) {
+            val all = ScrollMode.entries
+            MusicSettings.setScrollMode(ctx, all[(all.indexOf(MusicSettings.scrollMode) + 1) % all.size])
+        },
+        // low (10 steps to a turn) → normal (16) → high (24) → very high (32)
+        MusicSetting("wheel sensitivity", MusicSettings.wheelSensitivity.label) {
+            val all = WheelSensitivity.entries
+            MusicSettings.setWheelSensitivity(ctx, all[(all.indexOf(MusicSettings.wheelSensitivity) + 1) % all.size])
+            MusicSettings.tick(view)
+        },
         MusicSetting("click sound", onOff(MusicSettings.clickSound)) {
             MusicSettings.setClickSound(ctx, !MusicSettings.clickSound); MusicSettings.tick(view)
         },
@@ -39,9 +52,14 @@ fun MusicSettingsScreen(onFolder: () -> Unit, onBack: () -> Unit) {
         MusicSetting("test vibration", "") { vibrationReport = MusicSettings.testVibration(ctx) },
         MusicSetting("music folder", MusicSettings.folder?.trimEnd('/')?.substringAfterLast('/')?.lowercase() ?: "all", onFolder),
         MusicSetting("shuffle", onOff(MusicSettings.shuffle)) { Music.setShuffle(ctx, !MusicSettings.shuffle) },
-        MusicSetting("repeat", MusicSettings.repeat.label) {
-            val all = Repeat.entries
-            MusicSettings.setRepeat(ctx, all[(all.indexOf(MusicSettings.repeat) + 1) % all.size])
+        MusicSetting("repeat", MusicSettings.repeat.label) { Music.cycleRepeat(ctx) },
+        MusicSetting("gapless", onOff(MusicSettings.gapless)) {
+            MusicSettings.setGapless(ctx, !MusicSettings.gapless)
+            Music.prepareNext(ctx)
+        },
+        // off → after other apps → also every 10 page turns → also every 5
+        MusicSetting("clean refresh", MusicSettings.refreshLabels[MusicSettings.refreshMode]) {
+            MusicSettings.setRefreshMode(ctx, (MusicSettings.refreshMode + 1) % MusicSettings.refreshLabels.size)
         },
         MusicSetting("sleep timer", sleepNow) {
             // Step through off → 15 → 30 → 45 → 60 → 90 → off

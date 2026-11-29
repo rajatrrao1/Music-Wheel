@@ -73,6 +73,7 @@ object Music {
     fun playNext(context: Context, t: Track) {
         if (current == null) { play(context, listOf(t), 0); return }
         queue = queue.toMutableList().apply { add(index + 1, t) }
+        prepareNext(context.applicationContext)
         MusicService.sync(context.applicationContext)
     }
 
@@ -80,6 +81,187 @@ object Music {
     private var appContext: Context? = null
     private var focusRequest: AudioFocusRequest? = null
     private var pausedByFocusLoss = false
+
+    // ---- gapless: the following song is made ready while this one plays, and MediaPlayer
+    // ---- itself starts it the moment this one ends, so there is no gap between them.
+    private var nextPlayer: MediaPlayer? = null
+    private var nextIndex = -1
+    private var nextAttached = false
+
+    private fun newPlayer(ctx: Context, t: Track): MediaPlayer {
+        val mp = MediaPlayer()
+        mp.setAudioAttributes(audioAttributes)
+        mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
+        mp.setDataSource(ctx, t.uri)
+        return mp
+    }
+
+    private fun dropNext() {
+        val np = nextPlayer
+        val attached = nextAttached
+        nextPlayer = null
+        nextIndex = -1
+        nextAttached = false
+        if (np != null) {
+            if (attached) try { player?.setNextMediaPlayer(null) } catch (e: Exception) { }
+            try { np.release() } catch (e: Exception) { }
+        }
+    }
+
+    private fun nextIndexFor(): Int = when {
+        MusicSettings.repeat == Repeat.ONE -> index
+        index < queue.lastIndex -> index + 1
+        MusicSettings.repeat == Repeat.ALL && queue.isNotEmpty() -> 0
+        else -> -1
+    }
+
+    /** Gets the following song ready. Called whenever the song, the queue or repeat changes. */
+    fun prepareNext(context: Context) {
+        val ctx = context.applicationContext
+        dropNext()
+        val cur = player ?: return
+        if (!MusicSettings.gapless) return
+        val t = queue.getOrNull(nextIndexFor()) ?: return
+        val ni = nextIndexFor()
+        try {
+            val np = newPlayer(ctx, t)
+            nextPlayer = np
+            nextIndex = ni
+            np.setOnCompletionListener { onTrackEnded(ctx, np) }
+            np.setOnPreparedListener {
+                if (nextPlayer === np && player === cur) {
+                    try { cur.setNextMediaPlayer(np); nextAttached = true } catch (e: Exception) { }
+                }
+            }
+            np.setOnErrorListener { _, _, _ -> if (nextPlayer === np) dropNext(); true }
+            np.prepareAsync()
+        } catch (e: Exception) {
+            dropNext()
+        }
+    }
+
+    private fun onTrackEnded(ctx: Context, finished: MediaPlayer) {
+        if (finished !== player) return
+        val np = nextPlayer
+        if (np != null && nextAttached && nextIndex >= 0) {
+            // The next song has already started by itself.
+            player = np
+            nextPlayer = null
+            nextAttached = false
+            index = nextIndex
+            nextIndex = -1
+            try { finished.release() } catch (e: Exception) { }
+            isPlaying = true
+            prepareNext(ctx)
+            save(ctx)
+            MusicService.sync(ctx)
+            return
+        }
+        when {
+            MusicSettings.repeat == Repeat.ONE -> startAt(ctx, index)
+            index < queue.lastIndex -> startAt(ctx, index + 1)
+            MusicSettings.repeat == Repeat.ALL && queue.isNotEmpty() -> startAt(ctx, 0)
+            else -> { dropNext(); isPlaying = false; player?.release(); player = null; MusicService.sync(ctx) }
+        }
+    }
+
+    // ---- the queue ---------------------------------------------------------
+
+    /** Put [t] at the end of the queue (or start it if nothing is playing). */
+    fun addToQueue(context: Context, t: Track) {
+        if (current == null) { play(context, listOf(t), 0); return }
+        val ctx = context.applicationContext
+        queue = queue + t
+        if (unshuffled.isNotEmpty()) unshuffled = unshuffled + t
+        prepareNext(ctx)
+        MusicService.sync(ctx)
+        save(ctx)
+    }
+
+    /** Jump to a song that is already in the queue. */
+    fun jumpTo(context: Context, i: Int) {
+        if (i !in queue.indices) return
+        pendingSeek = 0L
+        startAt(context.applicationContext, i)
+    }
+
+    fun removeFromQueue(context: Context, i: Int) {
+        if (i !in queue.indices) return
+        val ctx = context.applicationContext
+        if (i == index) {
+            // Taking out the song that is playing carries on with the next one.
+            val wasPlaying = isPlaying
+            queue = queue.toMutableList().apply { removeAt(i) }
+            if (queue.isEmpty()) { stop(ctx); return }
+            startAt(ctx, i.coerceAtMost(queue.lastIndex))
+            if (!wasPlaying) pause()
+        } else {
+            queue = queue.toMutableList().apply { removeAt(i) }
+            if (i < index) index -= 1
+            prepareNext(ctx)
+            MusicService.sync(ctx)
+        }
+        save(ctx)
+    }
+
+    /** Clears everything after the song that is playing. */
+    fun clearUpcoming(context: Context) {
+        if (current == null) return
+        val ctx = context.applicationContext
+        queue = queue.take(index + 1)
+        prepareNext(ctx)
+        MusicService.sync(ctx)
+        save(ctx)
+    }
+
+    // ---- deleting a song's file -----------------------------------------------
+
+    /**
+     * Asks Android to delete the song's file. Android shows its own "allow?" box:
+     * from Android 11 through [MediaStore.createDeleteRequest], before that through the
+     * security exception's action. Returns what to launch for that box, or null when
+     * the file was already deleted (or could not be).
+     */
+    fun deleteRequest(context: Context, t: Track): android.content.IntentSender? {
+        val cr = context.contentResolver
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                return MediaStore.createDeleteRequest(cr, listOf(t.uri)).intentSender
+            }
+            cr.delete(t.uri, null, null)
+        } catch (e: SecurityException) {
+            if (android.os.Build.VERSION.SDK_INT >= 29 && e is android.app.RecoverableSecurityException) {
+                return e.userAction.actionIntent.intentSender
+            }
+        } catch (e: Exception) { }
+        return null
+    }
+
+    /** Re-reads the library after a delete and takes songs that are gone out of the queue. */
+    suspend fun reloadAfterDelete(context: Context) {
+        val ctx = context.applicationContext
+        tracks = withContext(Dispatchers.IO) { query(ctx) }
+        val ids = tracks.mapTo(HashSet()) { it.id }
+        if (queue.none { it.id !in ids }) return
+        val playingId = current?.id
+        val wasPlaying = isPlaying
+        val keptBefore = queue.take(index.coerceAtLeast(0)).count { it.id in ids }
+        val newQueue = queue.filter { it.id in ids }
+        if (newQueue.isEmpty()) { stop(ctx); return }
+        val keepIndex = newQueue.indexOfFirst { it.id == playingId }
+        queue = newQueue
+        unshuffled = emptyList()
+        if (keepIndex >= 0) {
+            index = keepIndex
+            prepareNext(ctx)
+            MusicService.sync(ctx)
+        } else {
+            // The song that was playing is gone: carry on with whatever followed it.
+            startAt(ctx, keptBefore.coerceAtMost(queue.lastIndex))
+            if (!wasPlaying) pause()
+        }
+        save(ctx)
+    }
 
     private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -163,6 +345,7 @@ object Music {
             queue = unshuffled
             index = unshuffled.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
         }
+        prepareNext(context.applicationContext)
         save(context.applicationContext)
     }
 
@@ -170,6 +353,7 @@ object Music {
     fun cycleRepeat(context: Context) {
         val all = Repeat.entries
         MusicSettings.setRepeat(context, all[(all.indexOf(MusicSettings.repeat) + 1) % all.size])
+        if (player != null) prepareNext(context)
     }
 
     fun toggle(context: Context) = if (isPlaying) pause() else resume(context)
@@ -197,6 +381,7 @@ object Music {
 
     /** Stops and clears the queue: the home bar and the notification go away. */
     fun stop(context: Context) {
+        dropNext()
         player?.release()
         player = null
         isPlaying = false
@@ -228,6 +413,7 @@ object Music {
 
     private fun startAt(ctx: Context, i: Int) {
         appContext = ctx
+        dropNext()
         player?.release()
         player = null
         if (queue.getOrNull(i) == null) {
@@ -238,24 +424,15 @@ object Music {
         index = i
         if (!requestFocus(ctx)) { isPlaying = false; MusicService.sync(ctx); return }
         try {
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(audioAttributes)
-            mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
-            mp.setDataSource(ctx, queue[i].uri)
-            mp.setOnCompletionListener {
-                when {
-                    MusicSettings.repeat == Repeat.ONE -> startAt(ctx, index)
-                    index < queue.lastIndex -> startAt(ctx, index + 1)
-                    MusicSettings.repeat == Repeat.ALL && queue.isNotEmpty() -> startAt(ctx, 0)
-                    else -> { isPlaying = false; player?.release(); player = null; MusicService.sync(ctx) }
-                }
-            }
+            val mp = newPlayer(ctx, queue[i])
+            mp.setOnCompletionListener { onTrackEnded(ctx, mp) }
             mp.prepare()
             if (pendingSeek > 0) { mp.seekTo(pendingSeek.toInt()); pendingSeek = 0L }
             mp.start()
             player = mp
             isPlaying = true
             handler.removeCallbacks(saver); handler.postDelayed(saver, 15_000L)
+            prepareNext(ctx)
         } catch (e: Exception) {
             isPlaying = false
         }
