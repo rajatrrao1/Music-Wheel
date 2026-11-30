@@ -39,6 +39,10 @@ object Playlists {
         return p
     }
 
+    /** Adds all of [ts] (skipping any already in), in order. */
+    fun addAll(id: Long, ts: List<Track>) = update(id) { pl ->
+        pl.copy(trackIds = pl.trackIds + ts.map { it.id }.filter { it !in pl.trackIds }.distinct())
+    }
     fun add(id: Long, t: Track) = update(id) { if (t.id in it.trackIds) it else it.copy(trackIds = it.trackIds + t.id) }
     fun remove(id: Long, t: Track) = update(id) { it.copy(trackIds = it.trackIds - t.id) }
     fun rename(id: Long, name: String) = update(id) { it.copy(name = name.ifBlank { it.name }) }

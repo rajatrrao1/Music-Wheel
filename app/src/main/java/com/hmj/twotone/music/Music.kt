@@ -77,6 +77,29 @@ object Music {
         MusicService.sync(context.applicationContext)
     }
 
+    /** Put all of [list] straight after the song that is playing, in order (or start them if nothing is). */
+    fun playNextAll(context: Context, list: List<Track>) {
+        if (list.isEmpty()) return
+        if (current == null) { play(context, list, 0); return }
+        val ctx = context.applicationContext
+        queue = queue.toMutableList().apply { addAll(index + 1, list) }
+        prepareNext(ctx)
+        MusicService.sync(ctx)
+        save(ctx)
+    }
+
+    /** Put all of [list] at the end of the queue (or start them if nothing is playing). */
+    fun addAllToQueue(context: Context, list: List<Track>) {
+        if (list.isEmpty()) return
+        if (current == null) { play(context, list, 0); return }
+        val ctx = context.applicationContext
+        queue = queue + list
+        if (unshuffled.isNotEmpty()) unshuffled = unshuffled + list
+        prepareNext(ctx)
+        MusicService.sync(ctx)
+        save(ctx)
+    }
+
     private var player: MediaPlayer? = null
     private var appContext: Context? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -222,13 +245,16 @@ object Music {
      * security exception's action. Returns what to launch for that box, or null when
      * the file was already deleted (or could not be).
      */
-    fun deleteRequest(context: Context, t: Track): android.content.IntentSender? {
+    fun deleteRequest(context: Context, t: Track): android.content.IntentSender? = deleteRequest(context, listOf(t))
+
+    /** The same for several songs at once (a whole album): Android asks once for all of them. */
+    fun deleteRequest(context: Context, ts: List<Track>): android.content.IntentSender? {
         val cr = context.contentResolver
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
-                return MediaStore.createDeleteRequest(cr, listOf(t.uri)).intentSender
+                return MediaStore.createDeleteRequest(cr, ts.map { it.uri }).intentSender
             }
-            cr.delete(t.uri, null, null)
+            ts.forEach { cr.delete(it.uri, null, null) }
         } catch (e: SecurityException) {
             if (android.os.Build.VERSION.SDK_INT >= 29 && e is android.app.RecoverableSecurityException) {
                 return e.userAction.actionIntent.intentSender

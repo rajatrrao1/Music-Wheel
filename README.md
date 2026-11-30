@@ -28,3 +28,19 @@ To make it your player: in your launcher, set the music shortcut or home-screen 
 - Settings has only the music settings (click sound, vibration, folder, shuffle, repeat, sleep timer).
 - No launcher features: home screen, status bar, other sections.
 - Volume keys stay volume keys.
+
+## Controls and settings
+
+- **Scroll with** (music settings): *touchwheel* (default), *touch* (swipe up or down to turn a whole
+  page, like a Kindle; the wheel only shows on the now-playing page) or *both*.
+- **Artists** open to their albums. Hold an album or an artist for: play, shuffle, play next, add to
+  queue, add all to a playlist, go to artist, delete.
+- **Hold the wheel's middle** (or hold a row) on a song: add to queue, play next, add to playlist,
+  go to artist, go to album, delete song. On now playing, holding the middle scrubs.
+- **Queue:** the "queue" row on the first page; tap to jump, hold to remove or clear what's next.
+- **Fast turning** skips by letter and shows the letter in a box. Turning pages quickly does the same.
+- **Wheel sensitivity:** low, normal, high, very high.
+- **Gapless playback** (on by default).
+- **Clean refresh** against E-ink ghosting: after other apps, and every 10 or 5 page turns.
+- Going back returns you to the row you left.
+- Nothing animates: pages flip with no scrolling animation, no end-of-list glow, no window transitions.

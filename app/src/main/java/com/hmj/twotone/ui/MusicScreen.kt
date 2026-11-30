@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import kotlin.math.ceil
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,11 +94,6 @@ private fun jumpLetter(entries: List<MEntry>, from: Int, dir: Int): Int {
     return i
 }
 
-/** Lists stop the moment the finger lifts: no fling, because nothing animates on E-ink. */
-private object NoFling : FlingBehavior {
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
-}
-
 /** One level of the menu. Its rows are rebuilt each time, so playlist changes show at once. */
 private class MLevel(val title: String, val cover: Track? = null, val build: () -> List<MEntry>)
 
@@ -133,16 +131,8 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     var nowPlaying by remember { mutableStateOf(Music.current != null) }
     var selected by remember { mutableIntStateOf(resumeSelected.also { resumeSelected = -1 }.coerceAtLeast(0)) }
     val mode = MusicSettings.scrollMode
-    /** Where each page above this one was: its selected row and its first visible row. */
+    /** The selected row of each page above this one; the selected row also decides which page is shown. */
     val savedSel = remember { mutableStateListOf<Int>() }
-    val savedScroll = remember { mutableStateListOf<Int>() }
-    /** First visible row to start the current page at (swipe modes). */
-    var targetScroll by remember { mutableIntStateOf(0) }
-    // A fresh list state for every page, started at the remembered row.
-    val listState = remember(levels.size) { LazyListState(targetScroll) }
-    // Menu items made on an earlier page still point at this holder, so they read the live list.
-    val listHolder = remember { arrayOfNulls<LazyListState>(1) }
-    listHolder[0] = listState
     /** When set, a page for typing a playlist name is shown; the lambda gets the name. */
     var naming by remember { mutableStateOf<((String) -> Unit)?>(null) }
     /** The find page (search songs, artists and albums by typing). */
@@ -171,23 +161,18 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     /** Going in remembers where you were; coming back puts you on the same row, not the top. */
     fun push(level: MLevel) {
         savedSel.add(selected)
-        savedScroll.add(listHolder[0]?.firstVisibleItemIndex ?: 0)
         levels.add(level)
         selected = 0
-        targetScroll = 0
     }
     fun pop(n: Int = 1) {
         var sel = 0
-        var scroll = 0
         repeat(n) {
             if (levels.isNotEmpty()) {
                 levels.removeAt(levels.lastIndex)
                 sel = savedSel.removeLastOrNull() ?: 0
-                scroll = savedScroll.removeLastOrNull() ?: 0
             }
         }
         selected = sel
-        targetScroll = scroll
     }
 
     fun openPopup(p: Popup) { popup = p; popupSel = 0 }
@@ -198,6 +183,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     }
     // Filled in below, once the pages it can open exist.
     var showSongPopup: (Track, List<Track>, Int, Long?) -> Unit = { _, _, _, _ -> }
+    var showCollectionPopup: (String, List<Track>, String?) -> Unit = { _, _, _ -> }
 
     /** The page for choosing a playlist to put [t] in. */
     fun addToLevel(t: Track) = MLevel("add to") {
@@ -208,16 +194,33 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         }
     }
 
-    fun requestDelete(t: Track) {
-        val sender = Music.deleteRequest(ctx, t)
+    fun requestDelete(ts: List<Track>) {
+        val sender = Music.deleteRequest(ctx, ts)
         if (sender != null) deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
         else scope.launch { Music.reloadAfterDelete(ctx) }
     }
 
     fun deleteLevel(t: Track) = MLevel("delete ${t.title.lowercase()}?") {
         listOf(
-            MEntry("yes, delete the file", "") { pop(); requestDelete(t) },
-            MEntry("keep it", "") { pop() }
+            // "keep it" comes first so it is the highlighted row; deleting takes a deliberate move.
+            MEntry("keep it", "") { pop() },
+            MEntry("yes, delete the file", "") { pop(); requestDelete(listOf(t)) }
+        )
+    }
+
+    /** The page for choosing a playlist to put a whole album (or artist) in. */
+    fun addAllToLevel(ts: List<Track>) = MLevel("add all to") {
+        listOf(MEntry("+ new playlist", "") {
+            naming = { name -> val np = Playlists.create(name); Playlists.addAll(np.id, ts); pop() }
+        }) + Playlists.all.map { pl ->
+            MEntry(pl.name, if (ts.all { it.id in pl.trackIds }) "already in" else "") { Playlists.addAll(pl.id, ts); pop() }
+        }
+    }
+
+    fun deleteAllLevel(title: String, ts: List<Track>) = MLevel("delete ${title.lowercase()}?") {
+        listOf(
+            MEntry("keep them", "") { pop() },
+            MEntry("yes, delete ${ts.size} files", "") { pop(); requestDelete(ts) }
         )
     }
 
@@ -228,10 +231,17 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         }
     }
 
-    fun artistLevel(artist: String) = songs(artist, {
+    /** An artist's page lists their albums; an album opens its songs. Hold an album for options. */
+    fun artistLevel(artist: String) = MLevel(artist) {
         MusicSettings.visible(Music.tracks).filter { it.artist == artist }
-            .sortedWith(compareBy({ it.album.lowercase() }, { it.trackNo }))
-    })
+            .groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+            .map { (album, ts) ->
+                val sorted = ts.sortedBy { it.trackNo }
+                MEntry(album, "${sorted.size}", hold = { showCollectionPopup(album, sorted, artist) }) {
+                    push(songs(album, { sorted }, cover = sorted.first()))
+                }
+            }
+    }
 
     fun albumLevel(album: String): MLevel {
         val ts = MusicSettings.visible(Music.tracks).filter { it.album == album }.sortedBy { it.trackNo }
@@ -249,6 +259,18 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         add(PopupItem("delete song") { nowPlaying = false; push(deleteLevel(t)) })
     })
     showSongPopup = { t, _, _, pid -> openPopup(songPopup(t, pid)) }
+
+    /** What holding an album or an artist offers: the song actions, for all of its songs at once. */
+    fun collectionPopup(title: String, ts: List<Track>, artist: String?): Popup = Popup(title, buildList {
+        add(PopupItem("play") { Music.play(ctx, ts, 0); nowPlaying = true })
+        add(PopupItem("shuffle") { Music.play(ctx, ts.shuffled(), 0); nowPlaying = true })
+        add(PopupItem("play next") { Music.playNextAll(ctx, ts) })
+        add(PopupItem("add to queue") { Music.addAllToQueue(ctx, ts) })
+        add(PopupItem("add to playlist") { nowPlaying = false; push(addAllToLevel(ts)) })
+        if (artist != null) add(PopupItem("go to artist") { nowPlaying = false; push(artistLevel(artist)) })
+        add(PopupItem("delete") { nowPlaying = false; push(deleteAllLevel(title, ts)) })
+    })
+    showCollectionPopup = { title, ts, artist -> openPopup(collectionPopup(title, ts, artist)) }
 
     fun queuePopup(i: Int): Popup = Popup(Music.queue.getOrNull(i)?.title ?: "queue", listOf(
         PopupItem("play now") { Music.jumpTo(ctx, i); nowPlaying = true },
@@ -320,14 +342,20 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
             add(MEntry("artists", "${tracks.map { it.artist }.distinct().size}") {
                 push(MLevel("artists") {
                     tracks.groupBy { it.artist }.toList().sortedBy { it.first.lowercase() }.map { (artist, ts) ->
-                        MEntry(artist, "${ts.size}") { push(songs(artist, { ts.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNo })) })) }
+                        val inOrder = ts.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNo }))
+                        MEntry(artist, "${ts.map { it.album }.distinct().size}", hold = { showCollectionPopup(artist, inOrder, null) }) {
+                            push(artistLevel(artist))
+                        }
                     }
                 })
             })
             add(MEntry("albums", "${tracks.map { it.album }.distinct().size}") {
                 push(MLevel("albums") {
                     tracks.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }.map { (album, ts) ->
-                        MEntry(album, "${ts.size}") { val sorted = ts.sortedBy { it.trackNo }; push(songs(album, { sorted }, cover = sorted.first())) }
+                        val sorted = ts.sortedBy { it.trackNo }
+                        MEntry(album, "${ts.size}", hold = { showCollectionPopup(album, sorted, sorted.first().artist) }) {
+                            push(songs(album, { sorted }, cover = sorted.first()))
+                        }
                     }
                 })
             })
@@ -370,13 +398,16 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     // Opening or closing a page counts as a page turn for the clean refresh.
     LaunchedEffect(levels.size, nowPlaying, popup != null) { com.hmj.twotone.Ghosting.pageTurned() }
     val openPopupNow = popup
-    if (mode == ScrollMode.BOTH && !nowPlaying && openPopupNow == null) {
-        LaunchedEffect(selected, levels.size) {
-            val shown = listState.layoutInfo.visibleItemsInfo
-            if (shown.isNotEmpty() && (selected < shown.first().index || selected > shown.last().index)) {
-                listState.scrollToItem(selected)
-            }
+    // Swiping turns one whole page (no scrolling animation), like a Kindle. Turning pages
+    // quickly shows the letter you have reached.
+    val turnPage: (Int) -> Unit = { to ->
+        val now = android.os.SystemClock.uptimeMillis()
+        if (count >= 30 && now - lastStepAt < 700L) {
+            letterHint = letterOf(entries.getOrNull(to)?.label ?: "")
+            hintTick++
         }
+        lastStepAt = now
+        selected = to
     }
     // Touch mode has no wheel on the lists; it comes back on the now-playing page.
     val showWheel = mode != ScrollMode.TOUCH || nowPlaying
@@ -394,7 +425,9 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                             openPopupNow.title,
                             openPopupNow.items.map { MEntry(it.label, "") { } },
                             popupSel,
-                            wheelMode = mode != ScrollMode.TOUCH
+                            showSelection = mode != ScrollMode.TOUCH,
+                            swipe = mode != ScrollMode.WHEEL,
+                            onSelect = { i -> popupSel = i }
                         ) { i -> popupSel = i; choosePopup(i) }
                         nowPlaying -> NowPlaying(scrubbing, scrubPos)
                         tracks.isEmpty() && levels.isNotEmpty() ->
@@ -402,13 +435,13 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                         else -> Column(Modifier.fillMaxSize()) {
                             level.cover?.let { AlbumHeader(it, level.build().size) }
                             Box(Modifier.weight(1f)) {
-                                if (mode == ScrollMode.WHEEL) {
-                                    WheelList(entries, selected) { i -> selected = i; entries[i].action() }
-                                } else {
-                                    // Swipe to scroll, tap to open, hold for options. With the wheel
-                                    // also on, the wheel's row is highlighted and kept in view.
-                                    TouchList(entries, selected, mode == ScrollMode.BOTH, listState, onFast = { l -> letterHint = l; hintTick++ }) { i -> selected = i; entries[i].action() }
-                                }
+                                // touchwheel: the wheel moves the highlight. touch / both: swipe up or down
+                                // for the next or previous page, tap a row to open it, hold it for options.
+                                WheelList(
+                                    entries, selected,
+                                    showSelection = mode != ScrollMode.TOUCH,
+                                    onPage = if (mode == ScrollMode.WHEEL) null else turnPage
+                                ) { i -> selected = i; entries[i].action() }
                             }
                         }
                     }
@@ -478,22 +511,67 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     }
 }
 
-/** The page of the list that holds the selected row; the selected row is inverted. */
+/**
+ * The page of the list that holds the selected row; the selected row is inverted.
+ * With [onPage] the list can also be swiped: one swipe turns one whole page (no scrolling
+ * animation), and a page counter shows under the rows. [onPage] gets the first row of the new page.
+ */
 @Composable
-private fun WheelList(entries: List<MEntry>, selected: Int, onTap: (Int) -> Unit) {
+private fun WheelList(
+    entries: List<MEntry>,
+    selected: Int,
+    showSelection: Boolean = true,
+    onPage: ((Int) -> Unit)? = null,
+    onTap: (Int) -> Unit
+) {
     val rowH = rowHeight()
+    val footerH = 34.dp
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val perPage = max(1, (maxHeight / rowH).toInt())
+        val fitsAll = max(1, (maxHeight / rowH).toInt())
+        // The counter takes a row's worth of room, but only when there is more than one page.
+        val perPage = if (onPage == null || entries.size <= fitsAll) fitsAll
+        else max(1, ((maxHeight - footerH) / rowH).toInt())
+        val pages = max(1, ceil(entries.size / perPage.toFloat()).toInt())
         val sel = selected.coerceIn(0, max(0, entries.lastIndex))
         val first = (sel / perPage) * perPage
+        val page = first / perPage
         var shownFirst by remember { mutableIntStateOf(first) }
         LaunchedEffect(first) {
             if (first != shownFirst) { shownFirst = first; com.hmj.twotone.Ghosting.pageTurned() }
         }
-        Column {
-            entries.drop(first).take(perPage).forEachIndexed { j, e ->
-                val i = first + j
-                ListRow(e.label, trailing = e.trailing, selected = i == sel, onLongPress = e.hold) { onTap(i) }
+        fun turn(by: Int) {
+            val next = (page + by).coerceIn(0, pages - 1)
+            if (next != page) onPage?.invoke(next * perPage)
+        }
+        val swipe = if (onPage != null) {
+            Modifier.pointerInput(page, pages, perPage) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { if (total < -40f) turn(1) else if (total > 40f) turn(-1) },
+                    onVerticalDrag = { change, dy -> total += dy; change.consume() }
+                )
+            }
+        } else Modifier
+        Column(Modifier.fillMaxSize().then(swipe)) {
+            Column(Modifier.weight(1f)) {
+                entries.drop(first).take(perPage).forEachIndexed { j, e ->
+                    val i = first + j
+                    ListRow(e.label, trailing = e.trailing, selected = showSelection && i == sel, onLongPress = e.hold) { onTap(i) }
+                }
+            }
+            if (onPage != null && pages > 1) {
+                Row(Modifier.fillMaxWidth().height(footerH), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.press(onPress = { turn(-1) }).padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        BasicText(if (page > 0) "◂" else " ", style = textStyle(18f, bold = true, fixed = true))
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        BasicText("${page + 1} / $pages", style = textStyle(14f, fixed = true), maxLines = 1)
+                    }
+                    Box(Modifier.press(onPress = { turn(1) }).padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        BasicText(if (page < pages - 1) "▸" else " ", style = textStyle(18f, bold = true, fixed = true))
+                    }
+                }
             }
         }
     }
@@ -501,7 +579,15 @@ private fun WheelList(entries: List<MEntry>, selected: Int, onTap: (Int) -> Unit
 
 /** The box of actions for a song: a title bar and a short list, wheel or touch. */
 @Composable
-private fun PopupBox(title: String, entries: List<MEntry>, selected: Int, wheelMode: Boolean, onTap: (Int) -> Unit) {
+private fun PopupBox(
+    title: String,
+    entries: List<MEntry>,
+    selected: Int,
+    showSelection: Boolean,
+    swipe: Boolean,
+    onSelect: (Int) -> Unit,
+    onTap: (Int) -> Unit
+) {
     val p = LocalPalette.current
     Box(Modifier.fillMaxSize().padding(10.dp).background(p.paper).border(3.dp, p.ink)) {
         Column(Modifier.fillMaxSize()) {
@@ -515,8 +601,7 @@ private fun PopupBox(title: String, entries: List<MEntry>, selected: Int, wheelM
                 )
             }
             Box(Modifier.weight(1f)) {
-                if (wheelMode) WheelList(entries, selected, onTap)
-                else TouchList(entries, selected, false, rememberLazyListState(), onFast = { }, onTap = onTap)
+                WheelList(entries, selected, showSelection = showSelection, onPage = if (swipe) onSelect else null, onTap = onTap)
             }
         }
     }
@@ -528,41 +613,6 @@ private fun LetterBox(letter: String, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     Box(modifier.size(96.dp).background(p.paper).border(4.dp, p.ink), contentAlignment = Alignment.Center) {
         BasicText(letter, style = textStyle(48f, bold = true, fixed = true), maxLines = 1, softWrap = false)
-    }
-}
-
-/**
- * The list as an ordinary scrolling list: swipe it, tap a row, hold a row for its options.
- * Swiping fast shows the letter you are passing ([onFast]), like an iPod.
- */
-@Composable
-private fun TouchList(
-    entries: List<MEntry>,
-    selected: Int,
-    showSelection: Boolean,
-    state: LazyListState,
-    onFast: (String) -> Unit,
-    onTap: (Int) -> Unit
-) {
-    val current by rememberUpdatedState(entries)
-    val fast by rememberUpdatedState(onFast)
-    LaunchedEffect(state) {
-        var lastIndex = state.firstVisibleItemIndex
-        var lastTime = android.os.SystemClock.uptimeMillis()
-        var pageMark = lastIndex
-        snapshotFlow { state.firstVisibleItemIndex }.collect { idx ->
-            val now = android.os.SystemClock.uptimeMillis()
-            val rowsPerSecond = abs(idx - lastIndex) * 1000f / max(1L, now - lastTime)
-            if (rowsPerSecond > 12f && current.size >= 30) current.getOrNull(idx)?.let { fast(letterOf(it.label)) }
-            if (abs(idx - pageMark) >= 6) { pageMark = idx; com.hmj.twotone.Ghosting.pageTurned() }
-            lastIndex = idx
-            lastTime = now
-        }
-    }
-    LazyColumn(Modifier.fillMaxSize(), state = state, flingBehavior = NoFling) {
-        itemsIndexed(entries) { i, e ->
-            ListRow(e.label, trailing = e.trailing, selected = showSelection && i == selected, onLongPress = e.hold) { onTap(i) }
-        }
     }
 }
 
