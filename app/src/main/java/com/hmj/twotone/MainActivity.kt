@@ -146,6 +146,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick.intValue++
+        // Take the other app's playlists if they're newer (Music Wheel ↔ Two Tone).
+        val appCtx = applicationContext
+        Thread { com.hmj.twotone.music.Playlists.sync(appCtx) }.start()
         // Coming back from another app (or the screen being off): wipe the ghosting.
         if (leftForAnotherApp && MusicSettings.refreshMode >= 1) refreshPhase.intValue = 1
         leftForAnotherApp = false

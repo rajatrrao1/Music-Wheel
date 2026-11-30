@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Music Wheel and Two Tone share playlists. Only apps signed with the same key
+         may use this, so nothing else on the phone can read or change them. -->
+    <permission
+        android:name="com.hmj.twotone.permission.SHARE_MUSIC"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.hmj.twotone.permission.SHARE_MUSIC" />
+
     <!-- Read the songs already on the phone -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -11,6 +18,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The vibration setting for the click wheel -->
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <queries>
+        <package android:name="com.hmj.twotone" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -34,5 +45,10 @@
             android:name=".music.MusicService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <provider
+            android:name=".music.PlaylistProvider"
+            android:authorities="${applicationId}.playlists"
+            android:exported="true"
+            android:permission="com.hmj.twotone.permission.SHARE_MUSIC" />
     </application>
 </manifest>

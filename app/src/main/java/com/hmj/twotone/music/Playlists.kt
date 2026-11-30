@@ -14,7 +14,15 @@ data class Playlist(val id: Long, val name: String, val trackIds: List<Long>, va
 /** A folder of playlists (for example "run" holding all your running playlists). */
 data class PlaylistFolder(val id: Long, val name: String)
 
-/** Your playlists, kept in one file inside the app. Songs are remembered by their id. */
+/**
+ * Your playlists, kept in one file inside the app. Songs are remembered by their id
+ * (Android's own id for the file, the same in every app on the phone).
+ *
+ * Music Wheel and the Two Tone launcher share them: each app keeps its own copy and,
+ * whenever it changes, hands the whole set to the other (see [PlaylistSync]); on opening,
+ * each takes the other's set if that is newer. The first time the two meet, both sets are
+ * merged so nothing is lost.
+ */
 object Playlists {
     var all by mutableStateOf<List<Playlist>>(emptyList())
         private set
@@ -22,9 +30,15 @@ object Playlists {
         private set
     private var file: File? = null
     private var folderFile: File? = null
+    private var appContext: Context? = null
+    /** When the playlists last changed, in either app (ms). 0 = never. */
+    var updatedAt = 0L
+        private set
 
     fun load(ctx: Context) {
         if (file != null) return
+        appContext = ctx.applicationContext
+        updatedAt = meta(ctx).getLong("updatedAt", 0L)
         val f = File(ctx.filesDir, "playlists.json")
         file = f
         all = try {
@@ -106,7 +120,84 @@ object Playlists {
         persist()
     }
 
+    // ---- sharing with the other app ---------------------------------------------
+
+    private fun meta(ctx: Context) = ctx.getSharedPreferences("twotone_playlist_sync", Context.MODE_PRIVATE)
+
+    /** Everything, as one JSON object, for handing to the other app. */
+    fun toJson(): String {
+        val o = JSONObject().put("updatedAt", updatedAt)
+        o.put("playlists", JSONArray().apply {
+            all.forEach { p ->
+                val j = JSONObject().put("id", p.id).put("name", p.name).put("tracks", JSONArray(p.trackIds))
+                p.folderId?.let { j.put("folder", it) }
+                put(j)
+            }
+        })
+        o.put("folders", JSONArray().apply { folders.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) } })
+        return o.toString()
+    }
+
+    private fun parse(json: String): Triple<Long, List<Playlist>, List<PlaylistFolder>> {
+        val o = JSONObject(json)
+        val pl = o.optJSONArray("playlists") ?: JSONArray()
+        val fl = o.optJSONArray("folders") ?: JSONArray()
+        return Triple(
+            o.optLong("updatedAt", 0L),
+            (0 until pl.length()).map { i ->
+                val j = pl.getJSONObject(i); val ids = j.optJSONArray("tracks") ?: JSONArray()
+                Playlist(j.getLong("id"), j.getString("name"), (0 until ids.length()).map { ids.getLong(it) },
+                    if (j.has("folder")) j.getLong("folder") else null)
+            },
+            (0 until fl.length()).map { i -> fl.getJSONObject(i).let { PlaylistFolder(it.getLong("id"), it.getString("name")) } }
+        )
+    }
+
+    /**
+     * The other app's set has arrived. Newer than ours: it replaces ours. The first time
+     * the apps meet ([merge]): both sets are combined, playlist by playlist.
+     * Returns true if ours changed.
+     */
+    fun receive(ctx: Context, json: String, merge: Boolean): Boolean {
+        load(ctx)
+        val (theirTime, theirs, theirFolders) = try { parse(json) } catch (e: Exception) { return false }
+        if (merge) {
+            val byId = LinkedHashMap<Long, Playlist>()
+            all.forEach { byId[it.id] = it }
+            theirs.forEach { t ->
+                val mine = byId[t.id]
+                byId[t.id] = if (mine == null) t else mine.copy(trackIds = (mine.trackIds + t.trackIds).distinct())
+            }
+            val fById = LinkedHashMap<Long, PlaylistFolder>()
+            (folders + theirFolders).forEach { fById.putIfAbsent(it.id, it) }
+            all = byId.values.toList(); folders = fById.values.toList()
+            updatedAt = maxOf(updatedAt, theirTime, System.currentTimeMillis())
+            write(); return true
+        }
+        if (theirTime <= updatedAt) return false
+        all = theirs; folders = theirFolders; updatedAt = theirTime
+        write(); return true
+    }
+
+    /** Checks the other app for a newer set (and, the first time, merges). Call off the main thread. */
+    fun sync(ctx: Context) {
+        load(ctx)
+        val first = !meta(ctx).getBoolean("metPartner", false)
+        val theirs = PlaylistSync.fetch(ctx) ?: return
+        val changed = receive(ctx, theirs, merge = first)
+        if (first) meta(ctx).edit().putBoolean("metPartner", true).apply()
+        // After a merge (or if ours is the newer set), the other app gets ours.
+        if (first || !changed) PlaylistSync.send(ctx, toJson())
+    }
+
     private fun persist() {
+        updatedAt = System.currentTimeMillis()
+        write()
+        appContext?.let { ctx -> val json = toJson(); Thread { PlaylistSync.send(ctx, json) }.start() }
+    }
+
+    private fun write() {
+        appContext?.let { meta(it).edit().putLong("updatedAt", updatedAt).apply() }
         val arr = JSONArray()
         all.forEach { p ->
             val o = JSONObject().put("id", p.id).put("name", p.name).put("tracks", JSONArray(p.trackIds))

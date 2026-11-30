@@ -7,7 +7,7 @@ album pages with dithered covers, scrubbing, shuffle, repeat, sleep timer, music
 Bluetooth / headset / notification controls, and it picks up where you left off.
 
 It installs as its own app (`com.hmj.musicwheel`), so it sits beside the launcher and never replaces it.
-Playlists and "where you left off" start fresh, because they are stored per app.
+Playlists are shared with the Two Tone launcher (1.8 or later): make or change a playlist in either and it appears in the other. "Where you left off" stays per app.
 
 ## Getting the APK (same way as the launcher)
 
