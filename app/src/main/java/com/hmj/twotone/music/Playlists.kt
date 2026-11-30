@@ -8,13 +8,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class Playlist(val id: Long, val name: String, val trackIds: List<Long>)
+/** [folderId] is the folder the playlist sits in, or null for the main list. */
+data class Playlist(val id: Long, val name: String, val trackIds: List<Long>, val folderId: Long? = null)
+
+/** A folder of playlists (for example "run" holding all your running playlists). */
+data class PlaylistFolder(val id: Long, val name: String)
 
 /** Your playlists, kept in one file inside the app. Songs are remembered by their id. */
 object Playlists {
     var all by mutableStateOf<List<Playlist>>(emptyList())
         private set
+    var folders by mutableStateOf<List<PlaylistFolder>>(emptyList())
+        private set
     private var file: File? = null
+    private var folderFile: File? = null
 
     fun load(ctx: Context) {
         if (file != null) return
@@ -25,15 +32,55 @@ object Playlists {
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
                 val ids = o.getJSONArray("tracks")
-                Playlist(o.getLong("id"), o.getString("name"), (0 until ids.length()).map { ids.getLong(it) })
+                Playlist(
+                    o.getLong("id"), o.getString("name"),
+                    (0 until ids.length()).map { ids.getLong(it) },
+                    if (o.has("folder")) o.getLong("folder") else null
+                )
+            }
+        } catch (e: Exception) { emptyList() }
+        val ff = File(ctx.filesDir, "playlist_folders.json")
+        folderFile = ff
+        folders = try {
+            val arr = JSONArray(ff.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                PlaylistFolder(o.getLong("id"), o.getString("name"))
             }
         } catch (e: Exception) { emptyList() }
     }
 
+    fun folderById(id: Long) = folders.firstOrNull { it.id == id }
+
+    /** The playlists in a folder, or the main list when [folderId] is null. */
+    fun inFolder(folderId: Long?) = all.filter { it.folderId == folderId }
+
+    fun createFolder(name: String): PlaylistFolder {
+        val f = PlaylistFolder(System.currentTimeMillis(), name.ifBlank { "folder ${folders.size + 1}" })
+        folders = folders + f
+        persist()
+        return f
+    }
+
+    fun renameFolder(id: Long, name: String) {
+        folders = folders.map { if (it.id == id) it.copy(name = name.ifBlank { it.name }) else it }
+        persist()
+    }
+
+    /** Deletes the folder only: the playlists in it move back to the main list. */
+    fun deleteFolder(id: Long) {
+        folders = folders.filter { it.id != id }
+        all = all.map { if (it.folderId == id) it.copy(folderId = null) else it }
+        persist()
+    }
+
+    /** Moves a playlist into a folder (or out to the main list with null). */
+    fun moveToFolder(playlistId: Long, folderId: Long?) = update(playlistId) { it.copy(folderId = folderId) }
+
     fun byId(id: Long) = all.firstOrNull { it.id == id }
 
-    fun create(name: String, first: Track? = null): Playlist {
-        val p = Playlist(System.currentTimeMillis(), name.ifBlank { "playlist ${all.size + 1}" }, listOfNotNull(first?.id))
+    fun create(name: String, first: Track? = null, folderId: Long? = null): Playlist {
+        val p = Playlist(System.currentTimeMillis(), name.ifBlank { "playlist ${all.size + 1}" }, listOfNotNull(first?.id), folderId)
         all = all + p
         persist()
         return p
@@ -62,8 +109,13 @@ object Playlists {
     private fun persist() {
         val arr = JSONArray()
         all.forEach { p ->
-            arr.put(JSONObject().put("id", p.id).put("name", p.name).put("tracks", JSONArray(p.trackIds)))
+            val o = JSONObject().put("id", p.id).put("name", p.name).put("tracks", JSONArray(p.trackIds))
+            p.folderId?.let { o.put("folder", it) }
+            arr.put(o)
         }
         try { file?.writeText(arr.toString()) } catch (e: Exception) { }
+        val farr = JSONArray()
+        folders.forEach { f -> farr.put(JSONObject().put("id", f.id).put("name", f.name)) }
+        try { folderFile?.writeText(farr.toString()) } catch (e: Exception) { }
     }
 }

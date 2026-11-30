@@ -44,3 +44,9 @@ To make it your player: in your launcher, set the music shortcut or home-screen 
 - **Clean refresh** against E-ink ghosting: after other apps, and every 10 or 5 page turns.
 - Going back returns you to the row you left.
 - Nothing animates: pages flip with no scrolling animation, no end-of-list glow, no window transitions.
+
+## Playlist folders and icon
+
+- In **playlists**, choose **+ new folder** to make a folder (for example "run"). Open it to make playlists inside it, rename it, or delete it (its playlists move back to the main list).
+- Open any playlist and choose **move to folder** to put it in a folder or take it out. The add-to-playlist pages open folders too.
+- The app icon is the click wheel (it also has a themed single-colour version on Android 13+).

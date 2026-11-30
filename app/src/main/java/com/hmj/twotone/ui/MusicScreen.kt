@@ -185,14 +185,26 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
     var showSongPopup: (Track, List<Track>, Int, Long?) -> Unit = { _, _, _, _ -> }
     var showCollectionPopup: (String, List<Track>, String?) -> Unit = { _, _, _ -> }
 
-    /** The page for choosing a playlist to put [t] in. */
-    fun addToLevel(t: Track) = MLevel("add to") {
-        listOf(MEntry("+ new playlist", "") {
-            naming = { name -> Playlists.create(name, t); pop() }
-        }) + Playlists.all.map { pl ->
-            MEntry(pl.name, if (t.id in pl.trackIds) "already in" else "") { Playlists.add(pl.id, t); pop() }
+    /**
+     * The page for choosing a playlist to put [t] in. Folders open to their own playlists;
+     * [depth] is how many pages to go back once it is done.
+     */
+    fun addToLevel(t: Track, folderId: Long? = null, depth: Int = 1): MLevel =
+        MLevel(folderId?.let { Playlists.folderById(it)?.name } ?: "add to") {
+            buildList {
+                add(MEntry("+ new playlist", "") {
+                    naming = { name -> Playlists.create(name, t, folderId); pop(depth) }
+                })
+                if (folderId == null) {
+                    Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
+                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists") { push(addToLevel(t, f.id, depth + 1)) })
+                    }
+                }
+                Playlists.inFolder(folderId).forEach { pl ->
+                    add(MEntry(pl.name, if (t.id in pl.trackIds) "already in" else "") { Playlists.add(pl.id, t); pop(depth) })
+                }
+            }
         }
-    }
 
     fun requestDelete(ts: List<Track>) {
         val sender = Music.deleteRequest(ctx, ts)
@@ -208,14 +220,23 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         )
     }
 
-    /** The page for choosing a playlist to put a whole album (or artist) in. */
-    fun addAllToLevel(ts: List<Track>) = MLevel("add all to") {
-        listOf(MEntry("+ new playlist", "") {
-            naming = { name -> val np = Playlists.create(name); Playlists.addAll(np.id, ts); pop() }
-        }) + Playlists.all.map { pl ->
-            MEntry(pl.name, if (ts.all { it.id in pl.trackIds }) "already in" else "") { Playlists.addAll(pl.id, ts); pop() }
+    /** The page for choosing a playlist to put a whole album (or artist) in; folders open like above. */
+    fun addAllToLevel(ts: List<Track>, folderId: Long? = null, depth: Int = 1): MLevel =
+        MLevel(folderId?.let { Playlists.folderById(it)?.name } ?: "add all to") {
+            buildList {
+                add(MEntry("+ new playlist", "") {
+                    naming = { name -> val np = Playlists.create(name, null, folderId); Playlists.addAll(np.id, ts); pop(depth) }
+                })
+                if (folderId == null) {
+                    Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
+                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists") { push(addAllToLevel(ts, f.id, depth + 1)) })
+                    }
+                }
+                Playlists.inFolder(folderId).forEach { pl ->
+                    add(MEntry(pl.name, if (ts.all { it.id in pl.trackIds }) "already in" else "") { Playlists.addAll(pl.id, ts); pop(depth) })
+                }
+            }
         }
-    }
 
     fun deleteAllLevel(title: String, ts: List<Track>) = MLevel("delete ${title.lowercase()}?") {
         listOf(
@@ -287,6 +308,20 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
         }
     }
 
+    /** Move a playlist to a folder, or back to the main list. */
+    fun moveLevel(playlistId: Long): MLevel = MLevel("move to") {
+        val here = Playlists.byId(playlistId)?.folderId
+        buildList {
+            add(MEntry("main list", if (here == null) "here" else "") { Playlists.moveToFolder(playlistId, null); pop() })
+            Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
+                add(MEntry(f.name, if (here == f.id) "here" else "") { Playlists.moveToFolder(playlistId, f.id); pop() })
+            }
+            add(MEntry("+ new folder", "") {
+                naming = { name -> val nf = Playlists.createFolder(name); Playlists.moveToFolder(playlistId, nf.id); pop() }
+            })
+        }
+    }
+
     fun playlistLevel(id: Long): MLevel = MLevel(Playlists.byId(id)?.name ?: "playlist") {
         val pl = Playlists.byId(id) ?: return@MLevel emptyList()
         val l = Playlists.tracksOf(pl, Music.tracks)
@@ -301,16 +336,53 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                 add(MEntry(t.title, "", hold = { showSongPopup(t, l, i, id) }) { Music.play(ctx, l, i); nowPlaying = true })
             }
             add(MEntry("rename", "") { naming = { name -> Playlists.rename(id, name) } })
+            add(MEntry("move to folder", pl.folderId?.let { Playlists.folderById(it)?.name } ?: "") { push(moveLevel(id)) })
             add(MEntry("delete playlist") {
                 push(MLevel("delete ${pl.name}?") {
                     listOf(
-                        MEntry("yes, delete it", "") { Playlists.delete(id); pop(2) },
-                        MEntry("keep it", "") { pop() }
+                        MEntry("keep it", "") { pop() },
+                        MEntry("yes, delete it", "") { Playlists.delete(id); pop(2) }
                     )
                 })
             })
         }
     }
+
+    /**
+     * The playlists page: the main list (folders first, then playlists), or the inside of one folder.
+     * New playlists made inside a folder are put in it.
+     */
+    fun playlistsLevel(folderId: Long? = null): MLevel =
+        MLevel(folderId?.let { Playlists.folderById(it)?.name } ?: "playlists") {
+            buildList {
+                add(MEntry("+ new playlist", "") {
+                    naming = { name -> val np = Playlists.create(name, null, folderId); push(playlistLevel(np.id)) }
+                })
+                if (folderId == null) {
+                    add(MEntry("+ new folder", "") {
+                        naming = { name -> val nf = Playlists.createFolder(name); push(playlistsLevel(nf.id)) }
+                    })
+                    Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
+                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists") { push(playlistsLevel(f.id)) })
+                    }
+                }
+                Playlists.inFolder(folderId).forEach { pl ->
+                    add(MEntry(pl.name, "${pl.trackIds.size}") { push(playlistLevel(pl.id)) })
+                }
+                if (folderId != null) {
+                    add(MEntry("rename folder", "") { naming = { name -> Playlists.renameFolder(folderId, name) } })
+                    add(MEntry("delete folder") {
+                        push(MLevel("delete folder?") {
+                            listOf(
+                                MEntry("keep it", "") { pop() },
+                                MEntry("yes, delete the folder", "") { Playlists.deleteFolder(folderId); pop(2) },
+                                MEntry("its playlists move to the main list", "") { }
+                            )
+                        })
+                    })
+                }
+            }
+        }
 
     fun menu() {
         when {
@@ -359,13 +431,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit) {
                     }
                 })
             })
-            add(MEntry("playlists", "${Playlists.all.size}") {
-                push(MLevel("playlists") {
-                    listOf(MEntry("+ new playlist", "") {
-                        naming = { name -> val p = Playlists.create(name); push(playlistLevel(p.id)) }
-                    }) + Playlists.all.map { pl -> MEntry(pl.name, "${pl.trackIds.size}") { push(playlistLevel(pl.id)) } }
-                })
-            })
+            add(MEntry("playlists", "${Playlists.all.size}") { push(playlistsLevel()) })
             add(MEntry("shuffle", if (MusicSettings.shuffle) "on" else "off") { Music.setShuffle(ctx, !MusicSettings.shuffle) })
             add(MEntry("repeat", MusicSettings.repeat.label) { Music.cycleRepeat(ctx) })
             add(MEntry("settings") { resumeSelected = selected; onSettings() })
