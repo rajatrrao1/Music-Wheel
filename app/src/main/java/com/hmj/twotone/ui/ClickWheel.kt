@@ -37,7 +37,7 @@ private const val PREV = 4
 private const val CENTER = 5
 
 /**
- * A ring you turn with your thumb. Every 1/16 of a turn is one step
+ * A ring you turn with your thumb. Every step (16 to a turn by default; see the music settings) is one click
  * (clockwise = +1) and clicks. Tapping the ring's top, right, bottom or left
  * presses menu, next, play/pause or previous; the middle is select, and holding
  * the middle is [onCenterHold]. Whatever you press flashes solid for a moment.
@@ -75,10 +75,11 @@ fun ClickWheel(
 
     Box(
         modifier.size(size).pointerInput(Unit) {
-            val stepAngle = (PI / 8).toFloat()
             val twoPi = (2 * PI).toFloat()
             awaitEachGesture {
                 val down = awaitFirstDown()
+                // One step is 1/n of a turn; n comes from the "wheel sensitivity" setting.
+                val stepAngle = (2 * PI / MusicSettings.wheelSensitivity.steps).toFloat()
                 val c = Offset(this.size.width / 2f, this.size.height / 2f)
                 val start = down.position - c
                 val inMiddle = start.getDistance() < this.size.width * 0.19f

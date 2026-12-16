@@ -14,6 +14,19 @@ import kotlin.math.sin
 
 enum class Repeat(val label: String) { OFF("off"), ALL("all"), ONE("one song") }
 
+/**
+ * How the lists are moved through.
+ *  - WHEEL: the click wheel only (the default).
+ *  - TOUCH: swipe the lists; the wheel is hidden and only shows on the now-playing page.
+ *  - BOTH: the wheel stays, and the lists can also be swiped and tapped.
+ */
+enum class ScrollMode(val label: String) { WHEEL("touchwheel"), TOUCH("touch"), BOTH("both") }
+
+/** How far you turn the wheel for one step: [steps] steps make a full turn. */
+enum class WheelSensitivity(val label: String, val steps: Int) {
+    LOW("low", 10), NORMAL("normal", 16), HIGH("high", 24), VERY_HIGH("very high", 32)
+}
+
 /** Settings for the music section, and the little click the wheel makes. */
 object MusicSettings {
     var clickSound by mutableStateOf(true)
@@ -28,6 +41,17 @@ object MusicSettings {
     /** Play the queue in a random order. */
     var shuffle by mutableStateOf(false)
         private set
+    var scrollMode by mutableStateOf(ScrollMode.WHEEL)
+        private set
+    var wheelSensitivity by mutableStateOf(WheelSensitivity.NORMAL)
+        private set
+    /** Songs run into each other with no gap (the next one is made ready while this one plays). */
+    var gapless by mutableStateOf(true)
+        private set
+    /** Clean refresh against E-ink ghosting: 0 off, 1 after other apps, 2 + every 10 page turns, 3 + every 5. */
+    var refreshMode by mutableStateOf(2)
+        private set
+    val refreshLabels = listOf("off", "after apps", "every 10", "every 5")
 
     private var loaded = false
     private var click: AudioTrack? = null
@@ -41,12 +65,20 @@ object MusicSettings {
         folder = sp.getString("folder", null)
         repeat = Repeat.entries.firstOrNull { it.name == sp.getString("repeat", null) } ?: Repeat.OFF
         shuffle = sp.getBoolean("shuffle", false)
+        scrollMode = ScrollMode.entries.firstOrNull { it.name == sp.getString("scrollMode", null) } ?: ScrollMode.WHEEL
+        wheelSensitivity = WheelSensitivity.entries.firstOrNull { it.name == sp.getString("wheelSensitivity", null) } ?: WheelSensitivity.NORMAL
+        gapless = sp.getBoolean("gapless", true)
+        refreshMode = sp.getInt("refreshMode", 2).coerceIn(0, 3)
     }
 
     fun setClickSound(ctx: Context, v: Boolean) { clickSound = v; prefs(ctx).edit().putBoolean("clickSound", v).apply() }
     fun setHaptics(ctx: Context, v: Boolean) { haptics = v; prefs(ctx).edit().putBoolean("haptics", v).apply() }
     fun setFolder(ctx: Context, v: String?) { folder = v; prefs(ctx).edit().putString("folder", v).apply() }
     fun saveShuffle(ctx: Context, v: Boolean) { shuffle = v; prefs(ctx).edit().putBoolean("shuffle", v).apply() }
+    fun setScrollMode(ctx: Context, v: ScrollMode) { scrollMode = v; prefs(ctx).edit().putString("scrollMode", v.name).apply() }
+    fun setWheelSensitivity(ctx: Context, v: WheelSensitivity) { wheelSensitivity = v; prefs(ctx).edit().putString("wheelSensitivity", v.name).apply() }
+    fun setGapless(ctx: Context, v: Boolean) { gapless = v; prefs(ctx).edit().putBoolean("gapless", v).apply() }
+    fun setRefreshMode(ctx: Context, v: Int) { refreshMode = v.coerceIn(0, 3); prefs(ctx).edit().putInt("refreshMode", refreshMode).apply() }
     fun setRepeat(ctx: Context, v: Repeat) { repeat = v; prefs(ctx).edit().putString("repeat", v.name).apply() }
 
     /** The songs to show, after the folder setting. */

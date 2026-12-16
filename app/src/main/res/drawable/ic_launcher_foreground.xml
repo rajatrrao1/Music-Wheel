@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Two tones: one solid half, one outlined half -->
+<!-- The click wheel: the ring, the middle button, a dot per step, and the four buttons -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#000000" android:pathData="M32,32 H54 V76 H32 Z" />
-    <path android:strokeColor="#000000" android:strokeWidth="4"
-        android:fillColor="#00000000" android:pathData="M56,34 H74 V74 H56 Z" />
+    <!-- outer ring -->
+    <path android:strokeColor="#000000" android:strokeWidth="5" android:fillColor="#00000000"
+        android:pathData="M54,20 A34,34 0 1,1 53.99,20 Z" />
+    <!-- middle button -->
+    <path android:strokeColor="#000000" android:strokeWidth="3.6" android:fillColor="#00000000"
+        android:pathData="M54,41.5 A12.5,12.5 0 1,1 53.99,41.5 Z" />
+    <path android:strokeColor="#000000" android:strokeWidth="2" android:fillColor="#00000000"
+        android:pathData="M54,46 A8,8 0 1,1 53.99,46 Z" />
+    <!-- a dot for each step of the wheel -->
+    <path android:fillColor="#000000" android:pathData="M76.68,62.34 H80.28 V65.94 H76.68 Z M70.94,70.94 H74.54 V74.54 H70.94 Z M62.34,76.68 H65.94 V80.28 H62.34 Z M42.06,76.68 H45.66 V80.28 H42.06 Z M33.46,70.94 H37.06 V74.54 H33.46 Z M27.72,62.34 H31.32 V65.94 H27.72 Z M27.72,42.06 H31.32 V45.66 H27.72 Z M33.46,33.46 H37.06 V37.06 H33.46 Z M42.06,27.72 H45.66 V31.32 H42.06 Z M62.34,27.72 H65.94 V31.32 H62.34 Z M70.94,33.46 H74.54 V37.06 H70.94 Z M76.68,42.06 H80.28 V45.66 H76.68 Z" />
+    <!-- menu, previous, next, play -->
+    <path android:fillColor="#000000" android:pathData="M48.5,25 H59.5 V28.6 H48.5 Z M22.5,54 L31.5,48.6 V59.4 Z M85.5,54 L76.5,48.6 V59.4 Z M50.4,76 L59,81.5 L50.4,87 Z" />
 </vector>

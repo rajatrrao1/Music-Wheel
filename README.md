@@ -28,3 +28,31 @@ To make it your player: in your launcher, set the music shortcut or home-screen 
 - Settings has only the music settings (click sound, vibration, folder, shuffle, repeat, sleep timer).
 - No launcher features: home screen, status bar, other sections.
 - Volume keys stay volume keys.
+
+## Controls and settings
+
+- **Scroll with** (music settings): *touchwheel* (default), *touch* (swipe up or down to turn a whole
+  page, like a Kindle; the wheel only shows on the now-playing page) or *both*.
+- **Artists** open to their albums. Hold an album or an artist for: play, shuffle, play next, add to
+  queue, add all to a playlist, go to artist, delete.
+- **Hold the wheel's middle** (or hold a row) on a song: add to queue, play next, add to playlist,
+  go to artist, go to album, delete song. On now playing, holding the middle scrubs.
+- **Queue:** the "queue" row on the first page; tap to jump, hold to remove or clear what's next.
+- **Fast turning** skips by letter and shows the letter in a box. Turning pages quickly does the same.
+- **Wheel sensitivity:** low, normal, high, very high.
+- **Gapless playback** (on by default).
+- **Clean refresh** against E-ink ghosting: after other apps, and every 10 or 5 page turns.
+- Going back returns you to the row you left.
+- Nothing animates: pages flip with no scrolling animation, no end-of-list glow, no window transitions.
+
+## Playlist folders and icon
+
+- In **playlists**, choose **+ new folder** to make a folder (for example "run"). Open it to make playlists inside it, rename it, or delete it (its playlists move back to the main list).
+- Open any playlist and choose **move to folder** to put it in a folder or take it out. The add-to-playlist pages open folders too.
+- The app icon is the click wheel (it also has a themed single-colour version on Android 13+).
+
+## Listening history and the Two Tone launcher
+
+- **listening** (in the music menu) shows your month, year and all-time stats: time listened, top artists, songs and albums, when in the day, your busiest day and artists new to you. A song counts as played after 30 seconds.
+- If the Two Tone launcher is installed, both apps share one history and one set of playlists (folders too). Each app counts only what it plays itself and reads the other's counts, so nothing is counted twice. Without Two Tone, Music Wheel keeps its own history. Both apps must be signed with the same key (they are, as both use `signing/twotone.keystore`), and both need the update that adds sharing.
+- Also from Two Tone: the library updates itself when songs are added or removed, with an "update the library" button in settings, and FLAC / WAV / AIFF tags are read directly.
