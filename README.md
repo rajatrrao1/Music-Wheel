@@ -56,3 +56,5 @@ To make it your player: in your launcher, set the music shortcut or home-screen 
 - **listening** (in the music menu) shows your month, year and all-time stats: time listened, top artists, songs and albums, when in the day, your busiest day and artists new to you. A song counts as played after 30 seconds.
 - If the Two Tone launcher is installed, both apps share one history and one set of playlists (folders too). Each app counts only what it plays itself and reads the other's counts, so nothing is counted twice. Without Two Tone, Music Wheel keeps its own history. Both apps must be signed with the same key (they are, as both use `signing/twotone.keystore`), and both need the update that adds sharing.
 - Also from Two Tone: the library updates itself when songs are added or removed, with an "update the library" button in settings, and FLAC / WAV / AIFF tags are read directly.
+
+- **wheel size** (music settings): small, medium (default) or large. A smaller wheel leaves room for more songs in the list.

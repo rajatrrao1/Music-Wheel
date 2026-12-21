@@ -492,7 +492,8 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
         PageHeader(if (openPopupNow != null) "options" else if (nowPlaying) "now playing" else level.title, onBack = { menu() })
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // The wheel takes a bit under half the page; the list gets the rest.
-            val wheel = min(maxWidth * 0.68f, maxHeight * 0.46f)
+            // (settings › wheel size: a smaller wheel leaves room for more songs)
+            val wheel = min(maxWidth * MusicSettings.wheelSize.width, maxHeight * MusicSettings.wheelSize.height)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {

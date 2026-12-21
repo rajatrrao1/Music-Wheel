@@ -27,6 +27,11 @@ enum class WheelSensitivity(val label: String, val steps: Int) {
     LOW("low", 10), NORMAL("normal", 16), HIGH("high", 24), VERY_HIGH("very high", 32)
 }
 
+/** How much of the page the click wheel takes (of the width, and of the height): less wheel, more songs. */
+enum class WheelSize(val label: String, val width: Float, val height: Float) {
+    SMALL("small", 0.50f, 0.30f), MEDIUM("medium", 0.60f, 0.37f), LARGE("large", 0.68f, 0.46f)
+}
+
 /** Settings for the music section, and the little click the wheel makes. */
 object MusicSettings {
     var clickSound by mutableStateOf(true)
@@ -44,6 +49,8 @@ object MusicSettings {
     var scrollMode by mutableStateOf(ScrollMode.WHEEL)
         private set
     var wheelSensitivity by mutableStateOf(WheelSensitivity.NORMAL)
+    var wheelSize by mutableStateOf(WheelSize.MEDIUM)
+        private set
         private set
     /** Songs run into each other with no gap (the next one is made ready while this one plays). */
     var gapless by mutableStateOf(true)
@@ -66,6 +73,7 @@ object MusicSettings {
         repeat = Repeat.entries.firstOrNull { it.name == sp.getString("repeat", null) } ?: Repeat.OFF
         shuffle = sp.getBoolean("shuffle", false)
         scrollMode = ScrollMode.entries.firstOrNull { it.name == sp.getString("scrollMode", null) } ?: ScrollMode.WHEEL
+        wheelSize = WheelSize.entries.firstOrNull { it.name == sp.getString("wheelSize", null) } ?: WheelSize.MEDIUM
         wheelSensitivity = WheelSensitivity.entries.firstOrNull { it.name == sp.getString("wheelSensitivity", null) } ?: WheelSensitivity.NORMAL
         gapless = sp.getBoolean("gapless", true)
         refreshMode = sp.getInt("refreshMode", 2).coerceIn(0, 3)
@@ -76,6 +84,7 @@ object MusicSettings {
     fun setFolder(ctx: Context, v: String?) { folder = v; prefs(ctx).edit().putString("folder", v).apply() }
     fun saveShuffle(ctx: Context, v: Boolean) { shuffle = v; prefs(ctx).edit().putBoolean("shuffle", v).apply() }
     fun setScrollMode(ctx: Context, v: ScrollMode) { scrollMode = v; prefs(ctx).edit().putString("scrollMode", v.name).apply() }
+    fun setWheelSize(ctx: Context, v: WheelSize) { wheelSize = v; prefs(ctx).edit().putString("wheelSize", v.name).apply() }
     fun setWheelSensitivity(ctx: Context, v: WheelSensitivity) { wheelSensitivity = v; prefs(ctx).edit().putString("wheelSensitivity", v.name).apply() }
     fun setGapless(ctx: Context, v: Boolean) { gapless = v; prefs(ctx).edit().putBoolean("gapless", v).apply() }
     fun setRefreshMode(ctx: Context, v: Int) { refreshMode = v.coerceIn(0, 3); prefs(ctx).edit().putInt("refreshMode", refreshMode).apply() }

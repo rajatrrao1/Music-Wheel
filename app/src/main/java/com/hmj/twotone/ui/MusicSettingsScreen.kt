@@ -16,6 +16,7 @@ import com.hmj.twotone.music.MusicSettings
 import com.hmj.twotone.music.Repeat
 import com.hmj.twotone.music.ScrollMode
 import com.hmj.twotone.music.WheelSensitivity
+import com.hmj.twotone.music.WheelSize
 
 private class MusicSetting(val label: String, val trailing: String, val action: () -> Unit)
 
@@ -39,6 +40,11 @@ fun MusicSettingsScreen(onFolder: () -> Unit, onBack: () -> Unit) {
         MusicSetting("scroll with", MusicSettings.scrollMode.label) {
             val all = ScrollMode.entries
             MusicSettings.setScrollMode(ctx, all[(all.indexOf(MusicSettings.scrollMode) + 1) % all.size])
+        },
+        MusicSetting("wheel size", MusicSettings.wheelSize.label) {
+            val all = WheelSize.entries
+            MusicSettings.setWheelSize(ctx, all[(all.indexOf(MusicSettings.wheelSize) + 1) % all.size])
+            MusicSettings.tick(view)
         },
         // low (10 steps to a turn) → normal (16) → high (24) → very high (32)
         MusicSetting("wheel sensitivity", MusicSettings.wheelSensitivity.label) {
