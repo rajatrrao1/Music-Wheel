@@ -49,8 +49,8 @@ object MusicSettings {
     var scrollMode by mutableStateOf(ScrollMode.WHEEL)
         private set
     var wheelSensitivity by mutableStateOf(WheelSensitivity.NORMAL)
-    var wheelSize by mutableStateOf(WheelSize.MEDIUM)
         private set
+    var wheelSize by mutableStateOf(WheelSize.MEDIUM)
         private set
     /** Songs run into each other with no gap (the next one is made ready while this one plays). */
     var gapless by mutableStateOf(true)
