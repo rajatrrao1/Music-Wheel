@@ -66,8 +66,13 @@ private class MEntry(
     val trailing: String = "▸",
     /** What holding the wheel's middle (or the row) does: usually the song's options. */
     val hold: (() -> Unit)? = null,
+    /** True for a row that opens a page: it ends in "▸" (after its count, if any). */
+    val opens: Boolean = false,
     val action: () -> Unit
-)
+) {
+    /** What the row shows on its right. */
+    val shown: String get() = if (opens && !trailing.endsWith("▸")) "$trailing ▸".trim() else trailing
+}
 
 /** One row of the box that opens when you hold the wheel's middle (or hold a row). */
 private class PopupItem(val label: String, val action: () -> Unit)
@@ -139,6 +144,11 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
     val mode = MusicSettings.scrollMode
     /** The selected row of each page above this one; the selected row also decides which page is shown. */
     val savedSel = remember { mutableStateListOf<Int>() }
+    // The row's name goes with its place, so coming back finds the same row even if rows were added or
+    // removed meanwhile (for example "now playing" and "queue" appear once a song starts).
+    val savedLabel = remember { mutableStateListOf<String>() }
+    val shownLabels = remember { object { var labels: List<String> = emptyList() } }
+    var pendingLabel by remember { mutableStateOf<String?>(null) }
     /** When set, a page for typing a playlist name is shown; the lambda gets the name. */
     var naming by remember { mutableStateOf<((String) -> Unit)?>(null) }
     /** The find page (search songs, artists and albums by typing). */
@@ -169,18 +179,22 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
     /** Going in remembers where you were; coming back puts you on the same row, not the top. */
     fun push(level: MLevel) {
         savedSel.add(selected)
+        savedLabel.add(shownLabels.labels.getOrNull(selected) ?: "")
         levels.add(level)
         selected = 0
     }
     fun pop(n: Int = 1) {
         var sel = 0
+        var label = ""
         repeat(n) {
             if (levels.isNotEmpty()) {
                 levels.removeAt(levels.lastIndex)
                 sel = savedSel.removeLastOrNull() ?: 0
+                label = savedLabel.removeLastOrNull() ?: ""
             }
         }
         selected = sel
+        pendingLabel = label.ifEmpty { null }
     }
 
     fun openPopup(p: Popup) { popup = p; popupSel = 0 }
@@ -205,7 +219,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                 })
                 if (folderId == null) {
                     Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
-                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists") { push(addToLevel(t, f.id, depth + 1)) })
+                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists", opens = true) { push(addToLevel(t, f.id, depth + 1)) })
                     }
                 }
                 Playlists.inFolder(folderId).forEach { pl ->
@@ -237,7 +251,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                 })
                 if (folderId == null) {
                     Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
-                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists") { push(addAllToLevel(ts, f.id, depth + 1)) })
+                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists", opens = true) { push(addAllToLevel(ts, f.id, depth + 1)) })
                     }
                 }
                 Playlists.inFolder(folderId).forEach { pl ->
@@ -266,7 +280,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
             .groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
             .map { (album, ts) ->
                 val sorted = ts.sortedBy { it.trackNo }
-                MEntry(album, "${sorted.size}", hold = { showCollectionPopup(album, sorted, artist) }) {
+                MEntry(album, "${sorted.size}", hold = { showCollectionPopup(album, sorted, artist) }, opens = true) {
                     push(songs(album, { sorted }, cover = sorted.first()))
                 }
             }
@@ -344,7 +358,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                 add(MEntry(t.title, "", hold = { showSongPopup(t, l, i, id) }) { Music.play(ctx, l, i); nowPlaying = true })
             }
             add(MEntry("rename", "") { naming = { name -> Playlists.rename(id, name) } })
-            add(MEntry("move to folder", pl.folderId?.let { Playlists.folderById(it)?.name } ?: "") { push(moveLevel(id)) })
+            add(MEntry("move to folder", pl.folderId?.let { Playlists.folderById(it)?.name } ?: "", opens = true) { push(moveLevel(id)) })
             add(MEntry("delete playlist") {
                 push(MLevel("delete ${pl.name}?") {
                     listOf(
@@ -371,11 +385,11 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                         naming = { name -> val nf = Playlists.createFolder(name); push(playlistsLevel(nf.id)) }
                     })
                     Playlists.folders.sortedBy { it.name.lowercase() }.forEach { f ->
-                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists") { push(playlistsLevel(f.id)) })
+                        add(MEntry(f.name, "${Playlists.inFolder(f.id).size} lists", opens = true) { push(playlistsLevel(f.id)) })
                     }
                 }
                 Playlists.inFolder(folderId).forEach { pl ->
-                    add(MEntry(pl.name, "${pl.trackIds.size}") { push(playlistLevel(pl.id)) })
+                    add(MEntry(pl.name, "${pl.trackIds.size}", opens = true) { push(playlistLevel(pl.id)) })
                 }
                 if (folderId != null) {
                     add(MEntry("rename folder", "") { naming = { name -> Playlists.renameFolder(folderId, name) } })
@@ -405,13 +419,19 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
     // Songs, artists, albums, playlists, settings. "now playing" sits on top while something is queued.
     val root = MLevel("music") {
         buildList {
+            // Nothing to play yet: say why and what to do, on the first row.
+            if (tracks.isEmpty()) {
+                add(MEntry(if (Music.scanning) "looking for music…" else "no music yet", if (Music.scanning) "" else "settings ▸") {
+                    if (!Music.scanning) { resumeSelected = selected; onSettings() }
+                })
+            }
             Music.current?.let { cur ->
                 add(MEntry("now playing", hold = { showSongPopup(cur, Music.queue, Music.index, null) }) { nowPlaying = true })
             }
             if (Music.queue.isNotEmpty()) {
-                add(MEntry("queue", "${Music.queue.size}") { push(queueLevel()) })
+                add(MEntry("queue", "${Music.queue.size}", opens = true) { push(queueLevel()) })
             }
-            add(MEntry("songs", "${tracks.size}") {
+            add(MEntry("songs", "${tracks.size}", opens = true) {
                 // Shuffle sits at the top of the song list.
                 push(MLevel("songs") {
                     listOf(MEntry("find", "") { finding = true }, MEntry("shuffle all", "") {
@@ -419,29 +439,29 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                     }) + songs("songs", { tracks }).build()
                 })
             })
-            add(MEntry("artists", "${tracks.map { it.artist }.distinct().size}") {
+            add(MEntry("artists", "${tracks.map { it.artist }.distinct().size}", opens = true) {
                 push(MLevel("artists") {
                     tracks.groupBy { it.artist }.toList().sortedBy { it.first.lowercase() }.map { (artist, ts) ->
                         val inOrder = ts.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNo }))
-                        MEntry(artist, "${ts.map { it.album }.distinct().size}", hold = { showCollectionPopup(artist, inOrder, null) }) {
+                        MEntry(artist, "${ts.map { it.album }.distinct().size}", hold = { showCollectionPopup(artist, inOrder, null) }, opens = true) {
                             push(artistLevel(artist))
                         }
                     }
                 })
             })
-            add(MEntry("albums", "${tracks.map { it.album }.distinct().size}") {
+            add(MEntry("albums", "${tracks.map { it.album }.distinct().size}", opens = true) {
                 push(MLevel("albums") {
                     tracks.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }.map { (album, ts) ->
                         val sorted = ts.sortedBy { it.trackNo }
-                        MEntry(album, "${ts.size}", hold = { showCollectionPopup(album, sorted, sorted.first().artist) }) {
+                        MEntry(album, "${ts.size}", hold = { showCollectionPopup(album, sorted, sorted.first().artist) }, opens = true) {
                             push(songs(album, { sorted }, cover = sorted.first()))
                         }
                     }
                 })
             })
-            add(MEntry("playlists", "${Playlists.all.size}") { push(playlistsLevel()) })
-            add(MEntry("shuffle", if (MusicSettings.shuffle) "on" else "off") { Music.setShuffle(ctx, !MusicSettings.shuffle) })
-            add(MEntry("repeat", MusicSettings.repeat.label) { Music.cycleRepeat(ctx) })
+            add(MEntry("playlists", "${Playlists.all.size}", opens = true) { push(playlistsLevel()) })
+            add(MEntry("shuffle", if (MusicSettings.shuffle) "[x]" else "[ ]") { Music.setShuffle(ctx, !MusicSettings.shuffle) })
+            add(MEntry("repeat", "[${MusicSettings.repeat.label}]") { Music.cycleRepeat(ctx) })
             add(MEntry("listening") { resumeSelected = selected; onStats() })
             add(MEntry("settings") { resumeSelected = selected; onSettings() })
         }
@@ -449,6 +469,14 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
     val level = levels.lastOrNull() ?: root
     val entries = level.build()
     val count = entries.size
+    shownLabels.labels = entries.map { it.label }
+    // After going back: land on the row with the same name (the nearest one, if several share it).
+    LaunchedEffect(pendingLabel) {
+        val want = pendingLabel ?: return@LaunchedEffect
+        pendingLabel = null
+        val hit = shownLabels.labels.withIndex().filter { it.value == want }.minByOrNull { kotlin.math.abs(it.index - selected) }
+        if (hit != null) selected = hit.index
+    }
 
     // Finding a song
     if (finding) {
@@ -507,7 +535,11 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                         ) { i -> popupSel = i; choosePopup(i) }
                         nowPlaying -> NowPlaying(scrubbing, scrubPos)
                         tracks.isEmpty() && levels.isNotEmpty() ->
-                            Hint("No music found. Copy audio files into the Music folder over USB.")
+                            Hint(
+                                if (Music.scanning) "Looking for music…"
+                                else if (MusicSettings.folder != null) "No songs in the chosen folder. Pick another one in settings › music folder, or choose \"all\"."
+                                else "No music found. Copy audio files into the Music folder over USB, then open settings › update the library."
+                            )
                         else -> Column(Modifier.fillMaxSize()) {
                             level.cover?.let { AlbumHeader(it, level.build().size) }
                             Box(Modifier.weight(1f)) {
@@ -534,7 +566,7 @@ fun MusicScreen(onBack: () -> Unit, onSettings: () -> Unit, onStats: () -> Unit 
                         if (MusicSettings.repeat != com.hmj.twotone.music.Repeat.OFF) "repeat ${MusicSettings.repeat.label}" else null,
                         if (Music.sleepAt > 0) "sleep " + java.time.Instant.ofEpochMilli(Music.sleepAt).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0) else null
                     ).joinToString(" · ").let { if (it.isEmpty()) "" else " · $it" }
-                    val status = (Music.current?.let { (if (Music.isPlaying) "▸ " else "‖ ") + it.title } ?: "${tracks.size} songs") + extras
+                    val status = (Music.current?.let { (if (Music.isPlaying) "▸ " else "‖ ") + it.title } ?: if (tracks.isEmpty()) "no songs" else "${tracks.size} songs · hold a row for options") + extras
                     val where = if (scrubbing) "turn to move · press middle to finish · " else if (nowPlaying) "turn for volume · hold middle to scrub · " else if (count > 0 && mode != ScrollMode.TOUCH) "${selected.coerceIn(0, count - 1) + 1} of $count · " else ""
                     BasicText(where + status, style = textStyle(14f), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
@@ -643,7 +675,7 @@ private fun WheelList(
             Column(Modifier.weight(1f)) {
                 entries.drop(first).take(perPage).forEachIndexed { j, e ->
                     val i = first + j
-                    ListRow(e.label, trailing = e.trailing, selected = showSelection && i == sel, onLongPress = e.hold) { onTap(i) }
+                    ListRow(e.label, trailing = e.shown, selected = showSelection && i == sel, onLongPress = e.hold) { onTap(i) }
                 }
             }
             if (onPage != null && pages > 1) {
@@ -715,12 +747,13 @@ private fun NowPlaying(scrubbing: Boolean = false, scrubPos: Long = 0L) {
     val t = Music.current
     val playing = Music.isPlaying
     var pos by remember { mutableLongStateOf(0L) }
-    // Every two seconds is enough for E-ink and saves battery.
+    // Every five seconds: a calm page for E-ink (less ghosting) that saves battery. Pausing, skipping
+    // and scrubbing show the exact time at once.
     LaunchedEffect(t, playing, com.hmj.twotone.Visible.on) {
         while (com.hmj.twotone.Visible.on) {
             pos = Music.positionMs()
             if (!playing) break
-            delay(2_000)
+            delay(5_000)
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 6.dp)) {
@@ -731,7 +764,7 @@ private fun NowPlaying(scrubbing: Boolean = false, scrubPos: Long = 0L) {
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AlbumArtImage(t, if (roomy) 88.dp else 56.dp)
+                AlbumArtImage(t, if (roomy) 120.dp else 64.dp, dots = if (roomy) 96 else 64)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     BasicText(t.title, style = textStyle(20f, bold = true), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -766,7 +799,7 @@ private fun NowPlaying(scrubbing: Boolean = false, scrubPos: Long = 0L) {
             val ctx = LocalContext.current
             Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 Box(Modifier.weight(1f).press { Music.setShuffle(ctx, !MusicSettings.shuffle) }.padding(vertical = 4.dp)) {
-                    BasicText("shuffle " + bracket(if (MusicSettings.shuffle) "on" else "off"), style = textStyle(15f), maxLines = 1)
+                    BasicText("shuffle " + (if (MusicSettings.shuffle) "[x]" else "[ ]"), style = textStyle(15f), maxLines = 1)
                 }
                 Box(Modifier.weight(1f).press { Music.cycleRepeat(ctx) }.padding(vertical = 4.dp), contentAlignment = Alignment.CenterEnd) {
                     BasicText("repeat " + bracket(MusicSettings.repeat.label), style = textStyle(15f), maxLines = 1)

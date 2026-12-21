@@ -18,71 +18,91 @@ import com.hmj.twotone.music.ScrollMode
 import com.hmj.twotone.music.WheelSensitivity
 import com.hmj.twotone.music.WheelSize
 
+/** One row of the settings: a switch ("[x]"), a choice that cycles ("[value]"), a page that opens ("▸") or an action. */
 private class MusicSetting(val label: String, val trailing: String, val action: () -> Unit)
 
-/** Scrolling, wheel, click sound, vibration, where the music is, repeat, sleep timer. */
+/** A row, or the heading of a group of rows. */
+private sealed interface SettingsItem {
+    class Heading(val title: String) : SettingsItem
+    class Row(val setting: MusicSetting) : SettingsItem
+}
+
+/** Playback, wheel, screen and library settings, in groups. */
 @Composable
 fun MusicSettingsScreen(onFolder: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val view = LocalView.current
     LaunchedEffect(Unit) { MusicSettings.load(ctx) }
-    fun onOff(b: Boolean) = if (b) "on" else "off"
+    // A switch looks the same everywhere: "[x]" is on, "[ ]" is off.
+    fun box(b: Boolean) = if (b) "[x]" else "[ ]"
     var vibrationReport by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val sleepSteps = listOf(0, 15, 30, 45, 60, 90)
     val sleepNow = if (Music.sleepAt > System.currentTimeMillis())
         "${((Music.sleepAt - System.currentTimeMillis()) / 60_000L) + 1} min" else "off"
 
-    val rows = listOf(
-        // touchwheel → touch → both → touchwheel
-        MusicSetting("update the library", if (Music.scanning) "looking…" else Music.lastScan.ifEmpty { "${Music.tracks.size} songs" }) {
-            if (!Music.scanning) Thread { Music.updateLibrary(ctx) }.start()
-        },
-        MusicSetting("scroll with", MusicSettings.scrollMode.label) {
-            val all = ScrollMode.entries
-            MusicSettings.setScrollMode(ctx, all[(all.indexOf(MusicSettings.scrollMode) + 1) % all.size])
-        },
-        MusicSetting("wheel size", MusicSettings.wheelSize.label) {
-            val all = WheelSize.entries
-            MusicSettings.setWheelSize(ctx, all[(all.indexOf(MusicSettings.wheelSize) + 1) % all.size])
-            MusicSettings.tick(view)
-        },
-        // low (10 steps to a turn) → normal (16) → high (24) → very high (32)
-        MusicSetting("wheel sensitivity", MusicSettings.wheelSensitivity.label) {
-            val all = WheelSensitivity.entries
-            MusicSettings.setWheelSensitivity(ctx, all[(all.indexOf(MusicSettings.wheelSensitivity) + 1) % all.size])
-            MusicSettings.tick(view)
-        },
-        MusicSetting("click sound", onOff(MusicSettings.clickSound)) {
-            MusicSettings.setClickSound(ctx, !MusicSettings.clickSound); MusicSettings.tick(view)
-        },
-        MusicSetting("vibrate on click", onOff(MusicSettings.haptics)) {
-            MusicSettings.setHaptics(ctx, !MusicSettings.haptics); MusicSettings.tick(view)
-        },
-        MusicSetting("test vibration", "") { vibrationReport = MusicSettings.testVibration(ctx) },
-        MusicSetting("music folder", MusicSettings.folder?.trimEnd('/')?.substringAfterLast('/')?.lowercase() ?: "all", onFolder),
-        MusicSetting("shuffle", onOff(MusicSettings.shuffle)) { Music.setShuffle(ctx, !MusicSettings.shuffle) },
-        MusicSetting("repeat", MusicSettings.repeat.label) { Music.cycleRepeat(ctx) },
-        MusicSetting("gapless", onOff(MusicSettings.gapless)) {
+    val items: List<SettingsItem> = listOf(
+        SettingsItem.Heading("playback"),
+        SettingsItem.Row(MusicSetting("shuffle", box(MusicSettings.shuffle)) { Music.setShuffle(ctx, !MusicSettings.shuffle) }),
+        SettingsItem.Row(MusicSetting("repeat", MusicSettings.repeat.label) { Music.cycleRepeat(ctx) }),
+        SettingsItem.Row(MusicSetting("gapless", box(MusicSettings.gapless)) {
             MusicSettings.setGapless(ctx, !MusicSettings.gapless)
             Music.prepareNext(ctx)
-        },
-        // off → after other apps → also every 10 page turns → also every 5
-        MusicSetting("clean refresh", MusicSettings.refreshLabels[MusicSettings.refreshMode]) {
-            MusicSettings.setRefreshMode(ctx, (MusicSettings.refreshMode + 1) % MusicSettings.refreshLabels.size)
-        },
-        MusicSetting("sleep timer", sleepNow) {
+        }),
+        SettingsItem.Row(MusicSetting("sleep timer", sleepNow) {
             // Step through off → 15 → 30 → 45 → 60 → 90 → off
             val current = if (Music.sleepAt > System.currentTimeMillis())
                 sleepSteps.firstOrNull { it * 60_000L >= Music.sleepAt - System.currentTimeMillis() } ?: 90 else 0
             val next = sleepSteps[(sleepSteps.indexOf(current) + 1) % sleepSteps.size]
             Music.setSleepTimer(next)
-        }
+        }),
+
+        SettingsItem.Heading("wheel"),
+        // touchwheel → touch → both → touchwheel
+        SettingsItem.Row(MusicSetting("scroll with", MusicSettings.scrollMode.label) {
+            val all = ScrollMode.entries
+            MusicSettings.setScrollMode(ctx, all[(all.indexOf(MusicSettings.scrollMode) + 1) % all.size])
+        }),
+        SettingsItem.Row(MusicSetting("wheel size", MusicSettings.wheelSize.label) {
+            val all = WheelSize.entries
+            MusicSettings.setWheelSize(ctx, all[(all.indexOf(MusicSettings.wheelSize) + 1) % all.size])
+            MusicSettings.tick(view)
+        }),
+        // low (10 steps to a turn) → normal (16) → high (24) → very high (32)
+        SettingsItem.Row(MusicSetting("wheel sensitivity", MusicSettings.wheelSensitivity.label) {
+            val all = WheelSensitivity.entries
+            MusicSettings.setWheelSensitivity(ctx, all[(all.indexOf(MusicSettings.wheelSensitivity) + 1) % all.size])
+            MusicSettings.tick(view)
+        }),
+        SettingsItem.Row(MusicSetting("click sound", box(MusicSettings.clickSound)) {
+            MusicSettings.setClickSound(ctx, !MusicSettings.clickSound); MusicSettings.tick(view)
+        }),
+        SettingsItem.Row(MusicSetting("vibrate on click", box(MusicSettings.haptics)) {
+            MusicSettings.setHaptics(ctx, !MusicSettings.haptics); MusicSettings.tick(view)
+        }),
+        SettingsItem.Row(MusicSetting("test vibration", "") { vibrationReport = MusicSettings.testVibration(ctx) }),
+
+        SettingsItem.Heading("screen"),
+        // off → after other apps → also every 10 page turns → also every 5
+        SettingsItem.Row(MusicSetting("clean refresh", MusicSettings.refreshLabels[MusicSettings.refreshMode]) {
+            MusicSettings.setRefreshMode(ctx, (MusicSettings.refreshMode + 1) % MusicSettings.refreshLabels.size)
+        }),
+
+        SettingsItem.Heading("library"),
+        SettingsItem.Row(MusicSetting("music folder", (MusicSettings.folder?.trimEnd('/')?.substringAfterLast('/')?.lowercase() ?: "all") + " ▸", onFolder)),
+        SettingsItem.Row(MusicSetting("update the library", if (Music.scanning) "looking…" else Music.lastScan.ifEmpty { "${Music.tracks.size} songs" }) {
+            if (!Music.scanning) Thread { Music.updateLibrary(ctx) }.start()
+        })
     )
     PageColumn {
         PageHeader("music settings", onBack)
         vibrationReport?.let { Hint(it) }
-        PagedList(rows, Modifier.weight(1f)) { r -> ListRow(r.label, trailing = bracket(r.trailing), onPress = r.action) }
-        FooterLine("tap a row to change it")
+        PagedList(items, Modifier.weight(1f)) { item ->
+            when (item) {
+                is SettingsItem.Heading -> SectionBar(item.title)
+                is SettingsItem.Row -> ListRow(item.setting.label, trailing = item.setting.trailing.let { if (it.startsWith("[")) it else bracket(it) }, onPress = item.setting.action)
+            }
+        }
+        FooterLine("tap a row to change it · [x] is on")
     }
 }
 

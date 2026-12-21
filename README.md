@@ -58,3 +58,11 @@ To make it your player: in your launcher, set the music shortcut or home-screen 
 - Also from Two Tone: the library updates itself when songs are added or removed, with an "update the library" button in settings, and FLAC / WAV / AIFF tags are read directly.
 
 - **wheel size** (music settings): small, medium (default) or large. A smaller wheel leaves room for more songs in the list.
+
+## Look and feel
+
+- Settings are in groups (playback, wheel, screen, library). A switch looks the same everywhere: `[x]` is on, `[ ]` is off. A choice shows its value in brackets and cycles when tapped; a row that opens a page ends in `▸`.
+- The same markers are used in the music menus: counts, then `▸` for pages that open.
+- Now playing has bigger album art and redraws the progress every five seconds (calmer on e-ink).
+- With no music yet, the menu says why and points to settings.
+- Going back returns you to the same row by name, even if rows such as "now playing" and "queue" appeared meanwhile.
