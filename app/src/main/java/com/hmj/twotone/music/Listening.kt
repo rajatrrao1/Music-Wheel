@@ -193,7 +193,7 @@ object Listening {
     /** Months with any listening, newest first. */
     fun months(ctx: Context): List<YearMonth> {
         if (dirty) save()
-        return (dir(ctx).listFiles().orEmpty() + partnerDir(ctx).listFiles().orEmpty())
+        return (dir(ctx).listFiles()?.toList().orEmpty() + partnerDir(ctx).listFiles()?.toList().orEmpty())
             .mapNotNull { f -> f.name.removeSuffix(".json").takeIf { f.name.endsWith(".json") }?.let { runCatching { YearMonth.parse(it) }.getOrNull() } }
             .distinct()
             .sortedDescending()
